@@ -89,7 +89,9 @@ class FilesTreePanel(
         val clear = ClearAction()
         val delete = DeleteAction()
         delete.registerCustomShortcutSet(CommonShortcuts.getDelete(), tree)
-        val actions = DefaultActionGroup(RefreshAction(), ChooseFolderAction(), Separator.getInstance(), PauseAction(), Separator.getInstance(), clear, delete)
+        val actions = DefaultActionGroup(
+            RefreshAction(), ChooseFolderAction(), CollapseAllAction(), Separator.getInstance(), PauseAction(), Separator.getInstance(), clear, delete,
+        )
         PopupHandler.installPopupMenu(tree, DefaultActionGroup(clear, delete), "LogSight.FilesPopup")
         val toolbar = ActionManager.getInstance().createActionToolbar("LogSight.Files", actions, true)
         toolbar.targetComponent = tree
@@ -224,6 +226,34 @@ class FilesTreePanel(
         val current = settings.logsFolder?.let { LocalFileSystem.getInstance().findFileByNioFile(it) }
         val chosen = FileChooser.chooseFile(descriptor, project, current) ?: return
         settings.chooseLogsFolder(chosen.toNioPath())
+    }
+
+    /**
+     * Closes every folder but those on the way to the selected file: its entries are the ones shown,
+     * and a selection hidden in a closed folder would move to the folder, leaving no file selected.
+     */
+    private fun collapseAll() {
+        val keep = tree.selectionPath?.takeIf { TreeUtil.getLastUserObject(it) is LogFile }
+        updating = true
+        try {
+            for (row in tree.rowCount - 1 downTo 0) {
+                val path = tree.getPathForRow(row) ?: continue
+                if (keep != null && path.isDescendant(keep)) continue
+                tree.collapsePath(path)
+            }
+        } finally {
+            updating = false
+        }
+        keep?.let { tree.scrollPathToVisible(it) }
+    }
+
+    private inner class CollapseAllAction : DumbAwareAction(
+        LogSightBundle.message("files.action.collapseAll"),
+        LogSightBundle.message("files.action.collapseAll.description"),
+        AllIcons.Actions.Collapseall,
+    ) {
+        override fun actionPerformed(e: AnActionEvent) = collapseAll()
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
     }
 
     private inner class RefreshAction : DumbAwareAction(
