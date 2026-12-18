@@ -1,0 +1,23 @@
+<idea-plugin>
+    <id>io.github.zangles.logsight</id>
+    <name>LogSight - Laravel log viewer</name>
+    <vendor url="https://github.com/zangles">zangles</vendor>
+    <description><![CDATA[
+        <p>Read Laravel logs inside the IDE: every log file in a tree, the entries of a file in a
+        table, and the selected entry with its context as formatted JSON and its exception as a
+        readable stack trace, with every frame one click away from the code.</p>
+
+        <p><a href="https://github.com/zangles/LogSight">Documentation and source code</a></p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <resource-bundle>messages.LogSightBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="LogSight"
+                    anchor="bottom"
+                    icon="/icons/logsight.svg"
+                    factoryClass="io.github.zangles.logsight.ui.LogSightToolWindowFactory"/>
+    </extensions>
+</idea-plugin>
