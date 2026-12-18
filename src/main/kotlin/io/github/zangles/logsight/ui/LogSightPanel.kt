@@ -33,7 +33,12 @@ class LogSightPanel(project: Project, parentDisposable: Disposable) {
         onEntrySelected = { file, entry -> detail.show(file, entry) },
         onOpenFile = { file -> files.selectFile(file.path) },
     )
-    private val files: FilesTreePanel = FilesTreePanel(project, parentDisposable) { file -> entries.showFile(file) }
+    private val files: FilesTreePanel = FilesTreePanel(
+        project,
+        parentDisposable,
+        onBeforeDelete = { paths -> entries.release(paths) },
+        onFileSelected = { file -> entries.showFile(file) },
+    )
 
     // Neither side goes below 15%: honoring minimum sizes would leave the divider almost nowhere to go.
     private val entriesAndDetail = OnePixelSplitter(false, 0.6f, 0.15f, 0.85f).apply {

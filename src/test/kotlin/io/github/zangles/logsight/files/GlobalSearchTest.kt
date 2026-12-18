@@ -37,6 +37,7 @@ class GlobalSearchTest {
         assertEquals(listOf("Factura 2", "Factura 1"), result.hits.map { it.summary })
         assertEquals(listOf(b, a), result.hits.map { it.file })
         assertEquals(2, result.filesWithHits)
+        assertEquals(mapOf(a.path to "2026-12-17 12:00:00", b.path to "2026-12-17T13:00:00+00:00"), result.lastDates)
         assertFalse(result.truncated)
     }
 

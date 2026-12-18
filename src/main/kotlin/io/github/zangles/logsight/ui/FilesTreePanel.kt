@@ -5,6 +5,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.fileChooser.FileChooser
@@ -12,11 +13,13 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.ColoredTreeCellRenderer
+import com.intellij.ui.PopupHandler
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.TreeSpeedSearch
@@ -24,7 +27,9 @@ import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.text.DateFormatUtil
 import com.intellij.util.ui.tree.TreeUtil
 import io.github.zangles.logsight.LogSightBundle
+import io.github.zangles.logsight.files.FileFailure
 import io.github.zangles.logsight.files.LogFile
+import io.github.zangles.logsight.files.LogFileOperations
 import io.github.zangles.logsight.files.LogFiles
 import io.github.zangles.logsight.files.LogFolder
 import io.github.zangles.logsight.files.LogNode
@@ -40,11 +45,14 @@ import javax.swing.tree.TreeSelectionModel
 
 /**
  * The log files of the project's logs folder, in their folders, the most recently changed first.
- * Selecting a file tells [onFileSelected].
+ * Selecting a file tells [onFileSelected]. The selected file, or the files of the selected folder,
+ * can be emptied or deleted.
  */
 class FilesTreePanel(
     private val project: Project,
     parentDisposable: Disposable,
+    /** Files about to be deleted: whatever has them open should let go. */
+    private val onBeforeDelete: (List<Path>) -> Unit,
     private val onFileSelected: (LogFile?) -> Unit,
 ) : SimpleToolWindowPanel(true, true) {
 
@@ -52,6 +60,7 @@ class FilesTreePanel(
     private val model = DefaultTreeModel(DefaultMutableTreeNode())
     private val tree = Tree(model)
     private val scan = BackgroundTask(parentDisposable)
+    private val changeFiles = BackgroundTask(parentDisposable)
 
     /** The folder as of the last scan. */
     private var root: LogFolder? = null
@@ -77,7 +86,11 @@ class FilesTreePanel(
         TreeSpeedSearch.installOn(tree, true) { path -> (TreeUtil.getLastUserObject(path) as? LogNode)?.name ?: "" }
         tree.addTreeSelectionListener { if (!updating) onFileSelected(selectedFile()) }
 
-        val actions = DefaultActionGroup(RefreshAction(), ChooseFolderAction(), Separator.getInstance(), PauseAction())
+        val clear = ClearAction()
+        val delete = DeleteAction()
+        delete.registerCustomShortcutSet(CommonShortcuts.getDelete(), tree)
+        val actions = DefaultActionGroup(RefreshAction(), ChooseFolderAction(), Separator.getInstance(), PauseAction(), Separator.getInstance(), clear, delete)
+        PopupHandler.installPopupMenu(tree, DefaultActionGroup(clear, delete), "LogSight.FilesPopup")
         val toolbar = ActionManager.getInstance().createActionToolbar("LogSight.Files", actions, true)
         toolbar.targetComponent = tree
         setToolbar(toolbar.component)
@@ -246,6 +259,71 @@ class FilesTreePanel(
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
     }
 
+    /** What an action on the selection works on: the selected file, or every file of the selected folder. */
+    private class Target(val node: LogNode, val files: List<LogFile>)
+
+    private fun target(): Target? {
+        val node = TreeUtil.getLastUserObject(tree.selectionPath) as? LogNode ?: return null
+        val files = when (node) {
+            is LogFile -> listOf(node)
+            is LogFolder -> node.files().toList()
+        }
+        return Target(node, files).takeIf { files.isNotEmpty() }
+    }
+
+    /** Asks first, then empties or deletes the files of [target] off the EDT and reads the folder again. */
+    private fun change(target: Target, delete: Boolean) {
+        val prefix = if (delete) "files.delete" else "files.clear"
+        val message = when (val node = target.node) {
+            is LogFile -> LogSightBundle.message("$prefix.confirm.file", node.name, StringUtil.formatFileSize(node.size))
+            is LogFolder -> LogSightBundle.message("$prefix.confirm.folder", target.files.size, node.name)
+        }
+        val answer = Messages.showYesNoDialog(
+            project,
+            message,
+            LogSightBundle.message("$prefix.title"),
+            LogSightBundle.message("$prefix.yes"),
+            Messages.getCancelButton(),
+            Messages.getWarningIcon(),
+        )
+        if (answer != Messages.YES) return
+
+        val paths = target.files.map { it.path }
+        if (delete) onBeforeDelete(paths)
+        changeFiles.run({ if (delete) LogFileOperations.delete(paths) else LogFileOperations.clear(paths) }) { failures ->
+            refresh()
+            if (failures.isNotEmpty()) showFailures(failures, delete)
+        }
+    }
+
+    private fun showFailures(failures: List<FileFailure>, delete: Boolean) {
+        val details = failures.take(MAX_FAILURES_SHOWN).joinToString("\n") { "${it.path.fileName}: ${it.reason}" } +
+            if (failures.size > MAX_FAILURES_SHOWN) "\n…" else ""
+        Messages.showErrorDialog(
+            project,
+            LogSightBundle.message(if (delete) "files.delete.failed" else "files.clear.failed", failures.size) + "\n\n" + details,
+            LogSightBundle.message(if (delete) "files.delete.title" else "files.clear.title"),
+        )
+    }
+
+    private abstract inner class ChangeFilesAction(textKey: String, descriptionKey: String, icon: javax.swing.Icon, private val delete: Boolean) :
+        DumbAwareAction(LogSightBundle.message(textKey), LogSightBundle.message(descriptionKey), icon) {
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = target() != null
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            target()?.let { change(it, delete) }
+        }
+
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    }
+
+    private inner class ClearAction : ChangeFilesAction("files.action.clear", "files.action.clear.description", AllIcons.Actions.GC, delete = false)
+
+    private inner class DeleteAction : ChangeFilesAction("files.action.delete", "files.action.delete.description", AllIcons.General.Delete, delete = true)
+
     private class Renderer : ColoredTreeCellRenderer() {
         override fun customizeCellRenderer(
             tree: JTree,
@@ -277,5 +355,7 @@ class FilesTreePanel(
     private companion object {
         /** How often the folder is looked at for changes. */
         const val POLL_MS = 1000
+
+        const val MAX_FAILURES_SHOWN = 10
     }
 }

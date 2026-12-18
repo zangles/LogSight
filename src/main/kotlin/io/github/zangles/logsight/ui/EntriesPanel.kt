@@ -26,9 +26,13 @@ import com.intellij.util.ui.JBUI
 import io.github.zangles.logsight.LogSightBundle
 import io.github.zangles.logsight.files.GlobalSearch
 import io.github.zangles.logsight.files.LogFile
+import io.github.zangles.logsight.files.SearchHit
 import io.github.zangles.logsight.files.SearchResult
+import io.github.zangles.logsight.model.LogClock
 import io.github.zangles.logsight.model.LogEntryRef
 import io.github.zangles.logsight.model.LogLevel
+import io.github.zangles.logsight.model.TimeBounds
+import io.github.zangles.logsight.model.TimeFilter
 import io.github.zangles.logsight.parser.EntryParser
 import io.github.zangles.logsight.parser.LogIndex
 import io.github.zangles.logsight.parser.LogIndexer
@@ -45,6 +49,8 @@ import java.awt.event.MouseEvent
 import java.io.IOException
 import java.nio.file.Path
 import java.text.NumberFormat
+import java.time.Duration
+import java.time.Instant
 import java.util.BitSet
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JList
@@ -79,11 +85,17 @@ class EntriesPanel(
     /** An item of the level filter: a level (null: all of them) and how many entries have it. */
     private data class LevelOption(val level: LogLevel?, val count: Int)
 
+    /** An item of the time filter: a filter, or (null) the item that asks for a range of dates. */
+    private class TimeOption(val label: String, val filter: TimeFilter?) {
+        override fun toString() = label
+    }
+
     private val model = EntriesModel()
     private val table = JBTable(model)
     private val searchField = SearchTextField(false)
     private val allFilesBox = JBCheckBox(LogSightBundle.message("entries.search.allFiles"))
     private val levelCombo = ComboBox<LevelOption>()
+    private val timeCombo = ComboBox<TimeOption>()
     private val statusLabel = JBLabel().apply {
         foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
         border = JBUI.Borders.empty(0, 8)
@@ -106,6 +118,14 @@ class EntriesPanel(
     private var selectedLevel: LogLevel? = null
     private var updatingLevels = false
     private var updatingScope = false
+
+    /** The dates shown. */
+    private var timeFilter: TimeFilter = TimeFilter.Any
+
+    /** The last range of dates chosen, kept in the list to pick again; with what was typed for it. */
+    private var customRange: TimeOption? = null
+    private var rangeTexts = "" to ""
+    private var updatingTimes = false
 
     /** An entry to select once its file is shown (after a double-click on a search result). */
     private var wanted: Pair<Path, Long>? = null
@@ -168,6 +188,21 @@ class EntriesPanel(
         }
         refreshLevels()
 
+        timeCombo.toolTipText = LogSightBundle.message("time.tooltip")
+        timeCombo.addActionListener {
+            if (updatingTimes) return@addActionListener
+            val option = timeCombo.selectedItem as? TimeOption ?: return@addActionListener
+            val filter = option.filter
+            if (filter == null) {
+                // Once the list has closed.
+                ApplicationManager.getApplication().invokeLater({ askForRange() }, ModalityState.stateForComponent(component))
+            } else if (filter != timeFilter) {
+                timeFilter = filter
+                applyFilter()
+            }
+        }
+        refreshTimes()
+
         val toolbar = ActionManager.getInstance().createActionToolbar("LogSight.Entries", DefaultActionGroup(NewestFirstToggle()), true)
         toolbar.targetComponent = table
 
@@ -178,6 +213,7 @@ class EntriesPanel(
         val filterRow = JPanel(BorderLayout()).apply {
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                 add(levelCombo)
+                add(timeCombo)
                 add(toolbar.component)
             }, BorderLayout.WEST)
             add(statusLabel, BorderLayout.EAST)
@@ -423,7 +459,7 @@ class EntriesPanel(
 
         refilling = true
         try {
-            model.filter(selectedLevel)
+            model.filter(selectedLevel, timeFilter)
             val row = keep?.let { (path, offset) -> model.rowOf { f, e -> f?.path == path && e.offset == offset } } ?: -1
             when {
                 row >= 0 -> select(row, scroll = !live)
@@ -464,6 +500,53 @@ class EntriesPanel(
         } finally {
             updatingLevels = false
         }
+    }
+
+    /** Fills the time filter: the usual spans, the last range chosen and the item to choose another. */
+    private fun refreshTimes() {
+        val options = buildList {
+            add(TimeOption(LogSightBundle.message("time.any"), TimeFilter.Any))
+            TIME_SPANS.forEach { (key, duration) -> add(TimeOption(LogSightBundle.message(key), TimeFilter.Last(duration))) }
+            customRange?.let(::add)
+            add(TimeOption(LogSightBundle.message("time.custom"), null))
+        }
+        updatingTimes = true
+        try {
+            timeCombo.model = DefaultComboBoxModel(options.toTypedArray())
+            timeCombo.selectedItem = options.firstOrNull { it.filter == timeFilter } ?: options.first()
+        } finally {
+            updatingTimes = false
+        }
+    }
+
+    private fun askForRange() {
+        val dialog = TimeRangeDialog(component, rangeTexts.first, rangeTexts.second)
+        if (dialog.showAndGet()) {
+            rangeTexts = dialog.fromText to dialog.toText
+            val range = TimeFilter.Range(dialog.from, dialog.to)
+            val label = when {
+                dialog.fromText.isEmpty() -> LogSightBundle.message("time.range.until", dialog.toText)
+                dialog.toText.isEmpty() -> LogSightBundle.message("time.range.since", dialog.fromText)
+                else -> LogSightBundle.message("time.range.between", dialog.fromText, dialog.toText)
+            }
+            customRange = TimeOption(label, range)
+            timeFilter = range
+            refreshTimes()
+            applyFilter()
+        } else {
+            // Back to what was shown before.
+            refreshTimes()
+        }
+    }
+
+    /** Lets go of the files in [paths], which are about to be deleted. */
+    fun release(paths: List<Path>) {
+        if (file?.path !in paths) return
+        loading.cancel()
+        tailing.cancel()
+        searching.cancel()
+        loadingFile = false
+        closeReader()
     }
 
     private fun updateStatus() {
@@ -585,18 +668,31 @@ class EntriesPanel(
             levelCounts = levels.groupingBy { it }.eachCount()
         }
 
-        fun filter(level: LogLevel?) {
+        fun filter(level: LogLevel?, time: TimeFilter) {
             fun passes(entryLevel: LogLevel) = level == null || entryLevel == level
+            val now = Instant.now()
             val results = results
             rows = if (results != null) {
+                // Each file has its own clock.
+                val boundsByFile = HashMap<Path, TimeBounds>()
+                fun inTime(hit: SearchHit): Boolean {
+                    val bounds = boundsByFile.getOrPut(hit.file.path) {
+                        TimeBounds.of(time, LogClock.offset(results.lastDates[hit.file.path], hit.file.modified), now) ?: return true
+                    }
+                    return bounds.passes(hit.entry.header)
+                }
                 val hits = results.hits // newest first
                 val order = if (newestFirst) hits.indices else hits.indices.reversed()
-                order.filter { passes(hits[it].entry.level) }.toIntArray()
+                order.filter { passes(hits[it].entry.level) && inTime(hits[it]) }.toIntArray()
             } else {
                 val entries = index?.entries.orEmpty()
                 val matches = matches
+                val lastDate = entries.lastOrNull { it.header != null }?.header?.datetime
+                val bounds = TimeBounds.of(time, LogClock.offset(lastDate, file?.modified ?: now.toEpochMilli()), now)
                 val order = if (newestFirst) entries.indices.reversed() else entries.indices
-                order.filter { i -> passes(entries[i].level) && (matches == null || matches[i]) }.toIntArray()
+                order.filter { i ->
+                    passes(entries[i].level) && (matches == null || matches[i]) && (bounds == null || bounds.passes(entries[i].header))
+                }.toIntArray()
             }
             fireTableDataChanged()
         }
@@ -682,6 +778,14 @@ class EntriesPanel(
         val GLOBAL_COLUMNS = listOf(Column.TIME, Column.FILE, Column.LEVEL, Column.CHANNEL, Column.MESSAGE)
         const val SEARCH_DELAY_MS = 300
         const val SUMMARY_CACHE = 5000
+
+        /** The spans of the time filter, with the key of their name. */
+        val TIME_SPANS = listOf(
+            "time.last15m" to Duration.ofMinutes(15),
+            "time.lastHour" to Duration.ofHours(1),
+            "time.last24h" to Duration.ofHours(24),
+            "time.last7d" to Duration.ofDays(7),
+        )
 
         fun format(count: Int): String = NumberFormat.getIntegerInstance().format(count)
     }

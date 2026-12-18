@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.zangles.logsight"
-version = "0.5.0"
+version = "0.6.0"
 
 repositories {
     mavenCentral()
