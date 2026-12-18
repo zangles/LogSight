@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "io.github.zangles.logsight"
-version = "0.6.1"
+version = "0.6.3"
 
 repositories {
     mavenCentral()
@@ -56,12 +56,13 @@ intellijPlatform {
     buildSearchableOptions = false
     pluginVerification {
         ides {
-            // -PverifyReleases: every released PhpStorm and IntelliJ IDEA since sinceBuild (downloads them).
+            // -PverifyReleases: every released PhpStorm since sinceBuild (downloads them). A Laravel log
+            // viewer is for PhpStorm users, so other IDEs are not checked.
             // Otherwise the local IDE when there is one, so no extra download is needed.
             val platformPath = providers.gradleProperty("platformPath").orNull
             when {
                 providers.gradleProperty("verifyReleases").isPresent -> select {
-                    types = listOf(IntelliJPlatformType.PhpStorm, IntelliJPlatformType.IntellijIdea)
+                    types = listOf(IntelliJPlatformType.PhpStorm)
                     channels = listOf(ProductRelease.Channel.RELEASE)
                     sinceBuild = "263"
                 }

@@ -207,7 +207,11 @@ class EntryDetailPanel(private val project: Project, parentDisposable: Disposabl
         try {
             if (available != shownTabs) {
                 tabs.removeAll()
-                available.forEach { tabs.addTab(tabTitle(it), tabComponent(it)) }
+                // JBTabbedPane adds its insets to the border of each component it is given: the viewers,
+                // added again and again, would shrink every time. A new wrapper takes them instead.
+                available.forEach { tab ->
+                    tabs.addTab(tabTitle(tab), JPanel(BorderLayout()).apply { add(tabComponent(tab), BorderLayout.CENTER) })
+                }
                 shownTabs = available
             } else {
                 available.forEachIndexed { i, tab -> tabs.setTitleAt(i, tabTitle(tab)) }

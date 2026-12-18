@@ -3,12 +3,62 @@
     <name>LogSight - Laravel log viewer</name>
     <vendor url="https://github.com/zangles">zangles</vendor>
     <description><![CDATA[
-        <p>Read Laravel logs inside the IDE: every log file in a tree, the entries of a file in a
-        table, and the selected entry with its context as formatted JSON and its exception as a
-        readable stack trace, with every frame one click away from the code.</p>
+        <p>Read your Laravel logs without leaving the IDE. Every log file of <code>storage/logs</code>
+        in a tree, the entries of a file in a table, and the selected entry with its context as
+        formatted JSON and its exception as a readable stack trace, with every frame one click away
+        from the code. New entries show up as they are written.</p>
+
+        <h3>Files</h3>
+        <ul>
+            <li>Every <code>.log</code> file of <code>storage/logs</code> (or any folder you choose), in
+            their subfolders, the most recently changed first, with size and date.</li>
+            <li>Followed live: new files and new entries appear on their own, reading only what was
+            added. Pause it whenever you want the view to stay still.</li>
+            <li>Empty or delete a log, or every log of a folder, from the tree.</li>
+        </ul>
+
+        <h3>Entries</h3>
+        <ul>
+            <li>Time, level, channel and message of every entry, the newest first. Files of hundreds of
+            megabytes open quickly: only where each entry starts is kept in memory.</li>
+            <li>Filter by level (with how many entries each one has) and by time: the last 15 minutes,
+            hour, day or week, or any range of dates.</li>
+            <li>Search the open file, or every log file at once, and open a result in its file.</li>
+        </ul>
+
+        <h3>The selected entry</h3>
+        <ul>
+            <li>Level, time and channel on top, then the message, then the details in tabs.</li>
+            <li><b>Exception</b>: the stack trace as a list, previous exceptions included. Click a frame to
+            open the code at that line; frames of <code>vendor</code> are folded so your own code stands
+            out. Paths logged in Docker or on a server are matched to your project's files.</li>
+            <li><b>Context</b> and <b>Extra</b>: formatted, highlighted, foldable JSON.</li>
+            <li><b>Raw</b>: the entry as it is in the file.</li>
+            <li>Copy an entry, or open the log file at its line.</li>
+            <li>The detail goes beside the entries when the tool window is wide, below them when not.</li>
+        </ul>
+
+        <h3>Formats</h3>
+        <p>Monolog's default line format, as Laravel writes it (multi-line messages and stack traces
+        included), and its JSON format, one entry per line.</p>
 
         <p><a href="https://github.com/zangles/LogSight">Documentation and source code</a></p>
     ]]></description>
+
+    <change-notes><![CDATA[
+        <p><b>0.6.3</b></p>
+        <ul>
+            <li>The Context, Extra and Raw tabs no longer shrink a little every time another entry is shown.</li>
+        </ul>
+
+        <p><b>First release on the Marketplace.</b></p>
+        <ul>
+            <li>Log files in a tree, followed live, that can be emptied or deleted.</li>
+            <li>Entries in a table, with filters by level and time, and search in one file or in all of them.</li>
+            <li>Entry detail with the context as JSON and the exception as a navigable stack trace.</li>
+            <li>Monolog's line and JSON formats.</li>
+        </ul>
+    ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
 
